@@ -27,6 +27,9 @@ export type DayPlan = {
   power?: { low: number; high: number }
   hr?: { low: number; high: number }
   main_set?: MainSetItem[]
+  // Gesetzt (YYYY-MM-DD), wenn der Tag wegen schlechter Erholung angepasst wurde
+  // (RecoveryHints.tsx) — verhindert, dass der Morgen-Hinweis danach erneut erscheint
+  _recoveryAdjusted?: string
 }
 
 export type PlanJson = {
@@ -86,7 +89,7 @@ export function isRestDay(d: DayPlan): boolean {
   return REST_KEYWORDS.some(k => d.type.toLowerCase().includes(k))
 }
 
-function isKraftDay(d: DayPlan): boolean {
+export function isKraftDay(d: DayPlan): boolean {
   return SPORT_KEYWORDS.strength.some(k => d.type.toLowerCase().includes(k))
 }
 

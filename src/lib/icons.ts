@@ -56,3 +56,8 @@ export const SPORT_DISPLAY = {
   rest:     { color: '#6B7280', label: 'Ruhetag'       },
   other:    { color: '#94A3B8', label: 'Sonstiges'     },
 } as const
+
+// Befinden ("Wie fühlst du dich?", RecoveryHints.tsx)
+export { FaRegFaceGrinBeam as IconFeelFit } from 'react-icons/fa6'
+export { FaRegFaceMeh as IconFeelOkay } from 'react-icons/fa6'
+export { FaRegFaceTired as IconFeelTired } from 'react-icons/fa6'
