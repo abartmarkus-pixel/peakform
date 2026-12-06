@@ -246,12 +246,49 @@ export function rampedRideHours(
 
 // Minuten-Budget fest vorgerechnet — Claude verteilte die Wochenstunden sonst falsch
 // (zu wenig, oder ein zusätzlicher Radtag statt längerer Einheiten). Lange Ausfahrt
-// ~45 % (in 15-Min-Schritten, indoor gedeckelt), Rest gleichmäßig in 5-Min-Schritten.
-function rideBudget(rideDays: number, target: number, indoor: boolean): { long: number; other: number } {
+// ~45 % (in 15-Min-Schritten, indoor gedeckelt). Vom Rest bekommen die harten Einheiten
+// zuerst, was ihre Intervalle samt Ein-/Ausfahren brauchen (hardNeeds, mind. aber den
+// gleichmäßigen Anteil), die lockeren Fahrten teilen sich den Rest — vorher wurde alles
+// gleichmäßig verteilt, und bei niedrigem Umfang wurden die Intervalle dann gekürzt
+// (2×15 SS → 2×10), obwohl Zeit von den lockeren Fahrten hätte kommen können.
+// Lockere Fahrten nie unter 30 Min (bzw. dem gleichmäßigen Anteil, falls der kleiner ist).
+const MIN_EASY_RIDE_MIN = 30
+
+type RideBudget = { long: number; hard: number[]; easy: number }
+
+function rideBudget(rideDays: number, target: number, indoor: boolean, hardNeeds: number[] = []): RideBudget {
   const longRaw = Math.round((target * 0.45) / 15) * 15
   const long = indoor ? Math.min(longRaw, INDOOR_MAX_MIN) : longRaw
-  const other = Math.round((target - long) / (rideDays - 1) / 5) * 5
-  return { long, other }
+  const rest = target - long
+  const others = rideDays - 1
+  const needs = hardNeeds.slice(0, others)
+  const easyCount = others - needs.length
+  const equal = rest / others
+  let hard = needs.map(n => Math.max(equal, n))
+  // Mehr als der gleichmäßige Anteil geht zulasten der lockeren Fahrten — reicht es
+  // nicht, wird der Zuschlag der harten Einheiten anteilig gekürzt.
+  const maxHardTotal = rest - easyCount * Math.min(MIN_EASY_RIDE_MIN, equal)
+  const hardTotal = hard.reduce((a, b) => a + b, 0)
+  if (hardTotal > maxHardTotal) {
+    const extra = hardTotal - needs.length * equal
+    const factor = extra > 0 ? Math.max(0, (maxHardTotal - needs.length * equal) / extra) : 0
+    hard = hard.map(h => equal + (h - equal) * factor)
+  }
+  hard = hard.map(h => Math.round(h))
+  const easy = easyCount > 0
+    ? Math.round((rest - hard.reduce((a, b) => a + b, 0)) / easyCount / 5) * 5
+    : 0
+  return { long, hard, easy }
+}
+
+/** Minuten, die eine harte Einheit für ihre Intervalle samt Ein-/Ausfahren braucht. */
+function sessionNeed(item: Pick<MainSetItem, 'reps' | 'minutes' | 'rest_min'>): number {
+  return item.reps * item.minutes + (item.reps - 1) * item.rest_min + WARMUP_COOLDOWN_MIN
+}
+
+/** Zeitbedarf der harten Einheiten einer Blockwoche (Eingabe für den Wochenaufbau-Prompt). */
+export function blockSessionNeeds(week: CyclingBlockWeek | null): number[] {
+  return week ? week.sessions.map(s => sessionNeed(s.item)) : []
 }
 
 export function buildCyclingWeekStructureRules(
@@ -260,11 +297,19 @@ export function buildCyclingWeekStructureRules(
   monday: Date,
   volumeFactor = 1,
   profileHours: number | null = hoursPerWeek,
+  hardNeeds: number[] = [],
 ): string {
   if (rideDays < 2) return ''
   const target = rideMinutesTarget(hoursPerWeek, volumeFactor)
   const maxHard = rideDays >= 3 ? 2 : 1
-  const budget = target ? rideBudget(rideDays, target, isWinterWeek(monday)) : null
+  const budget = target ? rideBudget(rideDays, target, isWinterWeek(monday), hardNeeds) : null
+  const durationRule = !budget
+    ? ''
+    : budget.hard.length === 0
+      ? `Die übrigen ${rideDays - 1} Rad-Einheiten dauern je ca. ${budget.easy} Min (inkl. Ein-/Ausfahren).`
+      : `Die harte(n) Einheit(en) dauern ${budget.hard.map((m, i) => `${budget.hard.length > 1 ? `Nr. ${i + 1}: ` : ''}${m} Min`).join(', ')}`
+        + (rideDays - 1 > budget.hard.length ? `, die lockeren Fahrten je ca. ${budget.easy} Min` : '')
+        + ' (jeweils inkl. Ein-/Ausfahren).'
   const ramping = hoursPerWeek != null && profileHours != null && hoursPerWeek < profileHours
   const sumNote = ramping
     ? ` (schrittweise Steigerung um max. 10 % pro Woche, Endziel ${profileHours} h laut Profil — diese Woche NICHT mehr)`
@@ -276,7 +321,7 @@ RAD-WOCHENAUFBAU (fest, wird technisch geprüft):
 15. Genau ${rideDays} Rad-Tage — mehr Umfang NIE über zusätzliche Tage, nur über die Dauer.
 16. Genau EINE lange Ausfahrt: am Samstag oder Sonntag, Z2, die längste Rad-Einheit der Woche${budget ? ` — ${budget.long} Min` : ''}.
 17. ${maxHard === 2 ? '1–2' : 'Genau 1'} harte Rad-Einheit(en) (SS/Z3 oder höher), nie am Tag direkt nach der langen Ausfahrt. Alle übrigen Rad-Einheiten Z1/Z2.${budget ? `
-18. Die übrigen ${rideDays - 1} Rad-Einheiten dauern je ca. ${budget.other} Min (inkl. Ein-/Ausfahren). Summe ≈ ${target} Min${sumNote}.` : ''}
+18. ${durationRule} Summe ≈ ${target} Min${sumNote}.` : ''}
 `
 }
 
@@ -442,10 +487,12 @@ export function fitBlockToBudget(
 ): CyclingBlockWeek {
   const target = rideMinutesTarget(hoursPerWeek, week.volumeFactor)
   if (!target || rideDays < 2) return week
-  const available = rideBudget(rideDays, target, isWinterWeek(monday)).other - WARMUP_COOLDOWN_MIN
+  const { hard } = rideBudget(rideDays, target, isWinterWeek(monday), blockSessionNeeds(week))
   return {
     ...week,
-    sessions: week.sessions.map(s => {
+    sessions: week.sessions.map((s, i) => {
+      if (i >= hard.length) return s
+      const available = hard[i] - WARMUP_COOLDOWN_MIN
       const { reps, minutes, rest_min } = s.item
       const pauses = (reps - 1) * rest_min
       if (reps * minutes + pauses <= available) return s
@@ -482,7 +529,9 @@ export function applyCyclingBlock(planJson: PlanJson, week: CyclingBlockWeek): P
   const hardKeys = order.filter(k => days[k] && isCyclingDay(days[k]) && isHardRide(days[k]))
   hardKeys.slice(0, week.sessions.length).forEach((k, i) => {
     const { label, item } = week.sessions[i]
-    days[k] = { ...days[k], intensity: `${item.zone} ${label}`, main_set: [item] }
+    // Dauer nie kürzer als die Intervalle samt Ein-/Ausfahren (falls Claude sie zu knapp setzt)
+    const duration_min = Math.max(days[k].duration_min ?? 0, sessionNeed(item))
+    days[k] = { ...days[k], intensity: `${item.zone} ${label}`, main_set: [item], duration_min }
   })
   return { ...planJson, days }
 }

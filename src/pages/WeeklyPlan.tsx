@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { supabase, type Athlete, type WeeklyPlan, type Activity, type SportConfig } from '../lib/supabase'
 import { buildCoachContext, calculateHRZoneBounds, calculateSeasonPhase, determineTrainingPhilosophy, resolveHRProfile, type PhaseResult } from '../lib/coachContext'
 import {
-  applyCyclingBlock, applyCyclingPower, buildCyclingBlockRules, buildCyclingPlanRules, buildCyclingWeekStructureRules,
+  applyCyclingBlock, applyCyclingPower, blockSessionNeeds, buildCyclingBlockRules, buildCyclingPlanRules, buildCyclingWeekStructureRules,
   checkCyclingWeekStructure, checkIndoorCap, cyclingBlockWeek, INDOOR_MAX_MIN, isCyclingDay, fitBlockToBudget, fitBlockToRideDays, formatDayTarget, formatMainSetItem, loadedWeeksFromRides, rampedRideHours,
   resolveCyclingTargets,
   weeksUntilEventFrom,
@@ -999,7 +999,7 @@ Diese Regel gilt NUR für ${SPORT_LABEL[primaryGoalSportKey]}-Einheiten in diese
       const volumeFactor = cyclingBlock?.volumeFactor ?? 1
       const cyclingSection = hasCycling
         ? buildCyclingPlanRules(cyclingTargets(athlete), monday)
-          + (cyclingStructure ? buildCyclingWeekStructureRules(cyclingConfig.days, plannedRideHours, monday, volumeFactor, cyclingHours) : '')
+          + (cyclingStructure ? buildCyclingWeekStructureRules(cyclingConfig.days, plannedRideHours, monday, volumeFactor, cyclingHours, blockSessionNeeds(cyclingBlock)) : '')
           + (cyclingBlock && cyclingConfig ? buildCyclingBlockRules(cyclingBlock, cyclingConfig.days) : '')
         : ''
 
