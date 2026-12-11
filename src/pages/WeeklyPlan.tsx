@@ -262,6 +262,19 @@ const SPORT_MATCH: Record<string, string[]> = {
   weighttraining:['WeightTraining', 'Workout'],
 }
 
+// Beantwortete Vorziehen-Vorschläge (Strava-IDs, Strings — nie Number()).
+const PICKUP_HANDLED_KEY = 'pf_pickup_handled'
+const PICKUP_HANDLED_MAX = 200
+
+function loadHandledPickupIds(): string[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(PICKUP_HANDLED_KEY) ?? '[]')
+    return Array.isArray(raw) ? raw.map(String) : []
+  } catch {
+    return []
+  }
+}
+
 function matchActivityToDay(
   date: Date,
   dayPlan: DayPlan,
@@ -585,9 +598,10 @@ export default function WeeklyPlan() {
   const [illness, setIllness] = useState<IllnessPeriod | null>(null)
   const [illnessBusy, setIllnessBusy] = useState(false)
   const previousManualPlanJson = useRef<PlanJson | null>(null)
-  // Schlüssel (stravaId-toDay) des zuletzt per "Nein danke" abgewiesenen
-  // Vorziehen-Vorschlags — verhindert erneutes Anzeigen desselben Vorschlags.
-  const [dismissedPickupKey, setDismissedPickupKey] = useState<string | null>(null)
+  // Strava-IDs der Aktivitäten, deren Vorziehen-Vorschlag schon beantwortet wurde
+  // ("Verknüpfen" oder "Nein danke") — in localStorage gespiegelt, damit der
+  // Hinweis nicht bei jedem Öffnen der Seite wieder erscheint.
+  const [handledPickupIds, setHandledPickupIds] = useState<string[]>(loadHandledPickupIds)
   // review
   const [reviewFeedback, setReviewFeedback] = useState('')
   const [reviewing, setReviewing]     = useState(false)
@@ -670,7 +684,6 @@ export default function WeeklyPlan() {
     setManualPlanJson(null)
     setPendingManualConflict(null)
     setPendingManualChangeReason(null)
-    setDismissedPickupKey(null)
 
     ;(async () => {
       // Mini-sync: pull latest 10 activities from Strava → upsert to Supabase
@@ -1471,9 +1484,20 @@ Antworte AUSSCHLIESSLICH mit diesem JSON (kein Text davor/danach, kein Markdown)
   // ausstehenden (pending) Plan eines anderen Tages toDay passt.
   const pickupSuggestion = useMemo<PickupSuggestion | null>(() => {
     if (!displayPlanJson) return null
+    // Bereits mit einem Tag verknüpfte Aktivitäten nie erneut vorschlagen —
+    // sonst bot der Hinweis dieselbe Aktivität nach "Verknüpfen" für den
+    // nächsten offenen Tag gleicher Sportart an.
+    const linkedIds = new Set(
+      Object.values(displayPlanJson.days ?? {})
+        .map(d => d?._fulfilledBy?.stravaId)
+        .filter((id): id is string => id != null)
+        .map(String),
+    )
     for (const fromDay of DAYS) {
       const extra = dayMatches[fromDay]?.extraActivity
       if (!extra) continue
+      const extraId = String(extra.strava_id)
+      if (linkedIds.has(extraId) || handledPickupIds.includes(extraId)) continue
       for (const toDay of DAYS) {
         if (toDay === fromDay) continue
         if (dayMatches[toDay]?.status !== 'pending') continue
@@ -1486,17 +1510,25 @@ Antworte AUSSCHLIESSLICH mit diesem JSON (kein Text davor/danach, kein Markdown)
       }
     }
     return null
-  }, [displayPlanJson, dayMatches])
+  }, [displayPlanJson, dayMatches, handledPickupIds])
 
-  const pickupKey = pickupSuggestion ? `${pickupSuggestion.activity.strava_id}-${pickupSuggestion.toDay}` : null
-  const showPickupBanner = !!pickupSuggestion && pickupKey !== dismissedPickupKey
+  const showPickupBanner = !!pickupSuggestion
   const pickupToPlan = pickupSuggestion ? displayPlanJson?.days[pickupSuggestion.toDay] : undefined
   const pickupIsToday = pickupSuggestion
     ? new Date(pickupSuggestion.activity.date).toDateString() === new Date().toDateString()
     : false
 
+  function markPickupHandled(stravaId: string) {
+    setHandledPickupIds(prev => {
+      if (prev.includes(stravaId)) return prev
+      const next = [...prev, stravaId].slice(-PICKUP_HANDLED_MAX)
+      try { localStorage.setItem(PICKUP_HANDLED_KEY, JSON.stringify(next)) } catch { /* ignore */ }
+      return next
+    })
+  }
+
   function handleDismissPickup() {
-    if (pickupKey) setDismissedPickupKey(pickupKey)
+    if (pickupSuggestion) markPickupHandled(String(pickupSuggestion.activity.strava_id))
   }
 
   // Verknüpft den Zieltag mit der vorgezogenen Aktivität, ohne dessen Inhalt
@@ -1513,7 +1545,7 @@ Antworte AUSSCHLIESSLICH mit diesem JSON (kein Text davor/danach, kein Markdown)
       _fulfilledBy: { date: toDateStr(new Date(activity.date)), stravaId: String(activity.strava_id) },
     }
     applyManualEdit(updated, `${targetPlan.type} von ${toDay} auf ${fromDay} vorgezogen`)
-    if (pickupKey) setDismissedPickupKey(pickupKey)
+    markPickupHandled(String(activity.strava_id))
   }
 
   const weekStats = useMemo(() => {
