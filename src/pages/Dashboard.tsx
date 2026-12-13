@@ -293,7 +293,7 @@ Aktueller Wochenplan (JSON):
 ${JSON.stringify(currentPlanJson, null, 2)}
 
 Passe die verbleibenden (noch nicht absolvierten) Tage dieser Woche an, um den Konflikt zu lösen. Bereits vergangene Tage unverändert übernehmen.${fixedRest ? `\n${fixedRestDayRule(fixedRest)}` : ''}
-Rad-Tage behalten "location" (indoor/outdoor, indoor max. 180 Min) und "main_set" (Intervall-Hauptblöcke mit reps/minutes/zone/rest_min) — Wattzahlen rechnet die App selbst, nenne keine in "description".
+Rad-Tage behalten "location" (indoor/outdoor, indoor max. 180 Min), "main_set" (Intervall-Hauptblöcke mit reps/minutes/zone/rest_min) und "ftp_test" (FTP-Test-Tag — darf verschoben, aber nicht in eine andere Einheit umgewandelt werden) — Wattzahlen rechnet die App selbst, nenne keine in "description".
 
 Antworte AUSSCHLIESSLICH mit einem JSON-Objekt im gleichen Format wie der Original-Plan — kein Text davor oder danach, kein Markdown:
 {

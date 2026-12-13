@@ -473,6 +473,11 @@ function DayCard({ day, idx, monday, plan, match, onPress, onOpenMenu, dragAttri
               {plan.description}
             </p>
           )}
+          {plan.ftp_test && (
+            <p className="text-xs text-amber-300 mt-1">
+              Danach die neue FTP im Profil eintragen — sie gilt ab dem nächsten erzeugten Plan.
+            </p>
+          )}
           {match?.status === 'completed' && match.activity && (
             <p className="text-xs text-brand-400/70 mt-1.5 truncate flex items-center gap-1">
               <IconCheck size={10} className="text-brand-400 shrink-0" />
@@ -995,7 +1000,8 @@ Diese Regel gilt NUR für ${SPORT_LABEL[primaryGoalSportKey]}-Einheiten in diese
         const loadedWeeks = cyclingHours ? loadedWeeksFromRides(recentRides, primaryGoal.event_date, cyclingHours) : null
         cyclingBlock = fitBlockToBudget(
           fitBlockToRideDays(
-            cyclingBlockWeek(weeksUntilEventFrom(primaryGoal.event_date, monday), loadedWeeks),
+            // FTP-Test nur mit Wattmessung (ohne Powermeter gibt es keine FTP zu testen)
+            cyclingBlockWeek(weeksUntilEventFrom(primaryGoal.event_date, monday), loadedWeeks, cyclingTargets(athlete)?.mode === 'power'),
             cyclingConfig.days,
           ),
           cyclingConfig.days, plannedRideHours, monday,

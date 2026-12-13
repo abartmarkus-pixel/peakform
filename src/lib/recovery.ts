@@ -51,6 +51,7 @@ export function makeDayEasy(d: DayPlan, today: string): DayPlan {
     main_set: undefined,
     power: undefined, // applyCyclingPower() berechnet Z2-Watt/-Puls neu
     hr: undefined,
+    ftp_test: undefined,
     _recoveryAdjusted: today,
   }
 }
@@ -59,6 +60,15 @@ export function makeDayEasy(d: DayPlan, today: string): DayPlan {
  *  Mit Intervall-Struktur (Rad): Wiederholungen ×2/3 (bei nur einer Wiederholung die Dauer),
  *  Gesamtdauer um die gestrichene Zeit kürzer. Ohne Struktur: Dauer ×0,7. */
 export function makeDayLighter(d: DayPlan, today: string): { day: DayPlan; summary: string } {
+  // Ein "halber" FTP-Test misst nichts — stattdessen locker und kürzer, Test später
+  // (Variante "Tauschen" verschiebt ihn auf einen späteren Tag)
+  if (d.ftp_test) {
+    const duration = d.duration_min ? round5(d.duration_min * 0.7) : undefined
+    return {
+      day: { ...makeDayEasy(d, today), duration_min: duration, description: 'FTP-Test verschoben — heute locker und kürzer (Erholung niedrig)' },
+      summary: 'FTP-Test verschoben, heute locker',
+    }
+  }
   const sets = d.main_set ?? []
   if (sets.length) {
     let removedMin = 0

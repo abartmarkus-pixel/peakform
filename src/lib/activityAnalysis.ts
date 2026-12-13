@@ -375,11 +375,11 @@ export function triggerRecoveryExtraction(analysisText: string, athleteId: strin
 // Wochentags (nur wenn der Tag zur übergebenen Sportart passt) — geteilte Abfrage für
 // triggerStimulusCheck() (Ist/Soll-HF-Vergleich, nur Z2/Z3) UND die Intervall-Fallback-
 // Erkennung in analyzeActivity() (Z4/Z5, siehe dort).
-async function getPlannedDayZone(
+async function getPlannedDay(
   activity: Activity,
   athleteId: string,
   sport: 'running' | 'cycling',
-): Promise<number | null> {
+): Promise<{ zone: number | null; ftpTest: boolean } | null> {
   const weekStart = toDateStr(getISOMonday(new Date(activity.date)))
   const { data: planRows } = await supabase
     .from('weekly_plans')
@@ -391,7 +391,7 @@ async function getPlannedDayZone(
 
   const planJson = planRows?.[0]?.plan_json as PlanJson | undefined
   const day = planJson?.days?.[dayLabelForDate(activity.date)]
-  return day && dayMatchesSport(day, sport) ? resolveDayZone(day) : null
+  return day && dayMatchesSport(day, sport) ? { zone: resolveDayZone(day), ftpTest: day.ftp_test === true } : null
 }
 
 // Deterministisch (kein Claude-Call): war die Ø-HF strukturell unter der für diesen
@@ -408,7 +408,7 @@ export async function triggerStimulusCheck(activity: Activity, athleteId: string
     const longEnough = activity.duration_s != null && activity.duration_s >= 900
 
     if (isRun && longEnough && activity.avg_hr != null) {
-      const zone = await getPlannedDayZone(activity, athleteId, 'running')
+      const zone = (await getPlannedDay(activity, athleteId, 'running'))?.zone ?? null
 
       if (zone === 2 || zone === 3) {
         const { data: athleteData } = await supabase
@@ -499,7 +499,7 @@ export async function analyzeActivity(
     const isRide = ['Ride', 'VirtualRide', 'MountainBikeRide', 'GravelRide'].includes(activity.type)
     const intervalSport: 'running' | 'cycling' | null = isRun ? 'running' : isRide ? 'cycling' : null
 
-    const [streamsRaw, lapsData, splitsMetricData, description, plannedZone] = await Promise.all([
+    const [streamsRaw, lapsData, splitsMetricData, description, plannedDay] = await Promise.all([
       activity.streams_json
         ? Promise.resolve(activity.streams_json)
         : fetchActivityStreams(token, activity.strava_id).then(async (s) => {
@@ -531,7 +531,7 @@ export async function analyzeActivity(
               return desc
             }).catch(() => null)
         : Promise.resolve(activity.description ?? null),
-      intervalSport ? getPlannedDayZone(activity, athleteId, intervalSport) : Promise.resolve(null),
+      intervalSport ? getPlannedDay(activity, athleteId, intervalSport) : Promise.resolve(null),
     ])
 
     const exercises = description ? parseHevyDescription(description) : []
@@ -544,7 +544,10 @@ export async function analyzeActivity(
     // Aktivität manuell als Intervalltraining markiert hat (activities.is_interval,
     // siehe ActivityDetail.tsx) — UND die vorhandenen Rundendaten dafür nicht taugen
     // (keine Runden oder nur generische Auto-Splits, siehe isGenericAutoSplit).
-    const wantsIntervalTreatment = intervalSport != null
+    // FTP-Test: eine Rampe, keine Intervalle — Segmentierung würde Wiederholungen erfinden
+    const plannedZone = plannedDay?.zone ?? null
+    const ftpTest = isRide && plannedDay?.ftpTest === true
+    const wantsIntervalTreatment = intervalSport != null && !ftpTest
       && (plannedZone === 4 || plannedZone === 5 || activity.is_interval === true)
     const hasUsableLaps = laps.length > 1 && !isGenericAutoSplit(laps)
     const streamSummary = wantsIntervalTreatment && !hasUsableLaps
@@ -573,7 +576,8 @@ export async function analyzeActivity(
 
 Name: ${activity.name}
 Typ: ${activity.type}${activity.type === 'VirtualRide' ? ' (Indoor auf der Rolle/Zwift — Puls drinnen wegen Wärme oft höher als draußen bei gleicher Leistung; Watt sind maßgeblich)' : ''}
-Datum: ${toLocalWeekdayDateTimeStr(activity.date)} (${relativeDayLabel(activity.date)})
+Datum: ${toLocalWeekdayDateTimeStr(activity.date)} (${relativeDayLabel(activity.date)})${ftpTest ? `
+GEPLANT WAR EIN FTP-TEST (Rampentest): als Leistungstest bewerten, nicht als Intervalltraining — keine Zonen-/Watt-Vorgabe gegen die alte FTP prüfen. Die FTP NICHT selbst ausrechnen (das Ergebnis zeigt die Trainings-App, mit der getestet wurde). Erinnere daran, die neue FTP im Profil einzutragen; sie gilt ab dem nächsten erzeugten Wochenplan.` : ''}
 Distanz: ${activity.distance_m ? (activity.distance_m / 1000).toFixed(2) + ' km' : 'k.A.'}
 Dauer: ${activity.duration_s ? formatDurationHuman(activity.duration_s) : 'k.A.'}
 Ø Herzfrequenz: ${activity.avg_hr ?? 'k.A.'} bpm

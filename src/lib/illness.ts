@@ -112,6 +112,7 @@ function softened(d: DayPlan): DayPlan {
     description: 'Wiedereinstieg nach Krankheit — locker und kürzer, bei erneuten Beschwerden abbrechen',
     main_set: undefined,
     power: undefined, // applyCyclingPower() berechnet Z2-Watt neu
+    ftp_test: undefined,
   }
 }
 

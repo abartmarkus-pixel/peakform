@@ -186,6 +186,7 @@ export async function applyPlanRecommendation(params: {
   if (sport === 'cycling' && (dayUpdate.intensity || dayUpdate.description !== existingDay.description)) {
     delete updatedDay.main_set
     delete updatedDay.power
+    delete updatedDay.ftp_test
   }
 
   const updatedPlanJson: PlanJson = { ...planJson, days: { ...planJson.days, [day]: updatedDay } }

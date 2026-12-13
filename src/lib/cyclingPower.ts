@@ -104,6 +104,11 @@ export function applyCyclingPower(planJson: PlanJson, targets: CyclingTargets | 
   const days: Record<string, DayPlan> = {}
   for (const [key, d] of Object.entries(planJson.days)) {
     if (!isCyclingDay(d)) { days[key] = d; continue }
+    // FTP-Test: Rampe bis zur Erschöpfung — keine Watt-/Puls-Vorgabe aus der (alten) FTP
+    if (d.ftp_test) {
+      days[key] = { ...d, targets: targets?.mode, power: undefined, hr: undefined, main_set: undefined }
+      continue
+    }
     const zone = dayZone(d)
     const mainSet = (Array.isArray(d.main_set) ? d.main_set : [])
       .filter(s => s && s.zone in POWER_ZONES && s.reps > 0 && s.minutes > 0)
@@ -375,6 +380,17 @@ export function checkCyclingWeekStructure(
 export type CyclingPhase = 'readaptation' | 'base' | 'race' | 'taper'
 
 const BLOCK_START: Record<CyclingPhase, number> = { readaptation: 30, base: 18, race: 8, taper: 1 }
+
+// FTP-Test (Rampentest) in festen Entlastungswochen — ausgeruht testen, und jeder neue
+// Block rechnet mit frischer FTP: 29/21 in der Grundlage, 13 Mitte Aufbau, 9 Ende Aufbau
+// (vor der spezifischen Phase), 5 als Pacing-Basis fürs Rennen; danach keiner mehr (ein
+// Test kostet in den letzten Wochen nur Frische). Alle 8 Wochen plus der Blockwechsel —
+// persönliche Festlegung, keine Studie. Nur mit Wattmessung (Aufrufer entscheidet).
+export const FTP_TEST_WEEKS = new Set([29, 21, 13, 9, 5])
+const FTP_TEST_LABEL = 'FTP-Test'
+// Rampe ca. 20–25 Min + Ein-/Ausfahren (sessionNeed: 25 + 15 = 40 Min)
+const FTP_TEST_ITEM: MainSetItem = { reps: 1, minutes: 25, rest_min: 0, zone: 'Z5' }
+export const FTP_TEST_DESCRIPTION = 'Rampentest (z. B. in MyWhoosh): Einfahren, Rampe bis zur Erschöpfung, Ausfahren. Immer dasselbe Testprotokoll verwenden.'
 const DELOAD_FACTOR = 0.7
 const TAPER_FACTOR = [0.45, 0.6] // Index = Wochen bis Event (Bosquet 2007: −41–60 %)
 
@@ -423,15 +439,24 @@ export type CyclingBlockWeek = {
   phase: CyclingPhase
   weeksUntilEvent: number
   deload: boolean
-  sessions: { label: string; item: MainSetItem }[]
+  ftpTest: boolean
+  // ftpTest: diese "harte Einheit" ist der FTP-Test (ersetzt die Intervalle der Woche)
+  sessions: { label: string; item: MainSetItem; ftpTest?: boolean }[]
   volumeFactor: number
 }
 
 /** loadedWeeks: Wochen (als "Wochen bis Event"), in denen wirklich trainiert wurde
  *  (siehe loadedWeeksFromRides). Die Stufe steigt nur mit absolvierten Belastungswochen,
  *  und eine Entlastungswoche gibt es nur nach 3 absolvierten Wochen — sonst gibt es
- *  nichts zu entlasten. null (keine Wochenstunden im Profil): rein kalendarisch. */
-export function cyclingBlockWeek(weeksUntilEvent: number, loadedWeeks: Set<number> | null): CyclingBlockWeek {
+ *  nichts zu entlasten. null (keine Wochenstunden im Profil): rein kalendarisch.
+ *  withFtpTest (nur mit Wattmessung): in den FTP_TEST_WEEKS ersetzt ein FTP-Test die
+ *  harten Einheiten der Woche — kalendarisch, auch wenn die Entlastung mangels
+ *  absolvierter Wochen ausfällt (die FTP braucht der nächste Block trotzdem). */
+export function cyclingBlockWeek(
+  weeksUntilEvent: number,
+  loadedWeeks: Set<number> | null,
+  withFtpTest = false,
+): CyclingBlockWeek {
   const phase = cyclingPhaseFor(weeksUntilEvent)
   const loaded = (w: number) => loadedWeeks == null || loadedWeeks.has(w)
   const recentlyLoaded = [1, 2, 3].every(i => loaded(weeksUntilEvent + i))
@@ -441,13 +466,16 @@ export function cyclingBlockWeek(weeksUntilEvent: number, loadedWeeks: Set<numbe
   let step = 0
   for (let w = BLOCK_START[phase]; w > weeksUntilEvent; w--) if (!isDeloadSlot(w) && loaded(w)) step++
 
+  const ftpTest = withFtpTest && FTP_TEST_WEEKS.has(weeksUntilEvent)
   const prescriptions = deload ? BLOCK_SESSIONS[phase].slice(0, 1) : BLOCK_SESSIONS[phase]
-  const sessions = prescriptions.map(p => {
-    const s = p.steps[deload ? 0 : Math.min(step, p.steps.length - 1)]
-    return { label: p.label, item: { ...s, zone: p.zone } }
-  })
+  const sessions = ftpTest
+    ? [{ label: FTP_TEST_LABEL, item: FTP_TEST_ITEM, ftpTest: true }]
+    : prescriptions.map(p => {
+        const s = p.steps[deload ? 0 : Math.min(step, p.steps.length - 1)]
+        return { label: p.label, item: { ...s, zone: p.zone } }
+      })
   const volumeFactor = phase === 'taper' ? TAPER_FACTOR[weeksUntilEvent] ?? 0.6 : deload ? DELOAD_FACTOR : 1
-  return { phase, weeksUntilEvent, deload, sessions, volumeFactor }
+  return { phase, weeksUntilEvent, deload, ftpTest, sessions, volumeFactor }
 }
 
 /** Gruppiert Radfahrten nach Woche ("Wochen bis Event") und liefert die Wochen mit
@@ -491,7 +519,7 @@ export function fitBlockToBudget(
   return {
     ...week,
     sessions: week.sessions.map((s, i) => {
-      if (i >= hard.length) return s
+      if (i >= hard.length || s.ftpTest) return s
       const available = hard[i] - WARMUP_COOLDOWN_MIN
       const { reps, minutes, rest_min } = s.item
       const pauses = (reps - 1) * rest_min
@@ -504,16 +532,20 @@ export function fitBlockToBudget(
 
 export function buildCyclingBlockRules(week: CyclingBlockWeek, rideDays: number): string {
   const easy = rideDays - 1 - week.sessions.length
-  const lines = week.sessions.map((s, i) =>
-    `- Harte Einheit ${i + 1}: ${s.label} — ${s.item.reps} × ${s.item.minutes} Min ${s.item.zone}, Pause ${s.item.rest_min} Min (intensity "${s.item.zone} ${s.label}")`)
+  const lines = week.sessions.map((s, i) => s.ftpTest
+    ? `- Harte Einheit ${i + 1}: ${s.label} (Rampentest, ca. ${sessionNeed(s.item)} Min inkl. Ein-/Ausfahren) — intensity "${s.item.zone} ${s.label}", "main_set": null. Am Tag davor keine harte Einheit und kein Krafttraining.`
+    : `- Harte Einheit ${i + 1}: ${s.label} — ${s.item.reps} × ${s.item.minutes} Min ${s.item.zone}, Pause ${s.item.rest_min} Min (intensity "${s.item.zone} ${s.label}")`)
   const note = week.phase === 'taper'
     ? 'TAPER-WOCHE: Umfang deutlich reduziert, die kurzen harten Reize bleiben (nicht streichen).'
     : week.deload
       ? 'ENTLASTUNGSWOCHE: ca. 30 % weniger Umfang, nur EINE harte Einheit auf der niedrigsten Stufe.'
       : 'Belastungswoche.'
+  const testNote = week.ftpTest
+    ? '\nFTP-TEST-WOCHE: Die einzige harte Einheit ist ein FTP-Test (ersetzt die Intervalle). Möglichst ausgeruht, nicht am Tag nach der langen Ausfahrt.'
+    : ''
   return `
 RAD-BLOCKPLAN (fest, von der App berechnet — ${week.weeksUntilEvent} Wochen bis zum Event):
-${note}
+${note}${testNote}
 Die ${rideDays} Rad-Tage dieser Woche sind GENAU: 1× lange Ausfahrt (Z2, Sa/So) + ${week.sessions.length}× harte Einheit${easy > 0 ? ` + ${easy}× lockere Fahrt (Z1/Z2)` : ' (keine weitere lockere Fahrt)'} — keine weiteren Rad-Tage.
 Harte Einheiten, in dieser Reihenfolge über die Woche verteilt:
 ${lines.join('\n')}
@@ -528,10 +560,18 @@ export function applyCyclingBlock(planJson: PlanJson, week: CyclingBlockWeek): P
   const days = { ...planJson.days }
   const hardKeys = order.filter(k => days[k] && isCyclingDay(days[k]) && isHardRide(days[k]))
   hardKeys.slice(0, week.sessions.length).forEach((k, i) => {
-    const { label, item } = week.sessions[i]
+    const { label, item, ftpTest } = week.sessions[i]
+    if (ftpTest) {
+      // Test-Dauer fest (Rampe dauert, so lange sie dauert) — Claudes Dauer wird ignoriert
+      days[k] = {
+        ...days[k], intensity: `${item.zone} ${label}`, main_set: undefined,
+        duration_min: sessionNeed(item), description: FTP_TEST_DESCRIPTION, ftp_test: true,
+      }
+      return
+    }
     // Dauer nie kürzer als die Intervalle samt Ein-/Ausfahren (falls Claude sie zu knapp setzt)
     const duration_min = Math.max(days[k].duration_min ?? 0, sessionNeed(item))
-    days[k] = { ...days[k], intensity: `${item.zone} ${label}`, main_set: [item], duration_min }
+    days[k] = { ...days[k], intensity: `${item.zone} ${label}`, main_set: [item], duration_min, ftp_test: undefined }
   })
   return { ...planJson, days }
 }

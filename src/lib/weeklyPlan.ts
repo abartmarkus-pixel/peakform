@@ -30,6 +30,9 @@ export type DayPlan = {
   // Gesetzt (YYYY-MM-DD), wenn der Tag wegen schlechter Erholung angepasst wurde
   // (RecoveryHints.tsx) — verhindert, dass der Morgen-Hinweis danach erneut erscheint
   _recoveryAdjusted?: string
+  // Nur Rad: Tag ist der FTP-Test des Blockplans (applyCyclingBlock) — keine Watt-
+  // Vorgabe, Hinweis "neue FTP eintragen" in der Tageskarte und in der Analyse
+  ftp_test?: boolean
 }
 
 export type PlanJson = {
