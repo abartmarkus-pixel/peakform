@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { supabase, type Athlete, type WeeklyPlan, type Activity, type SportConfig } from '../lib/supabase'
-import { buildCoachContext, calculateHRZoneBounds, calculateSeasonPhase, determineTrainingPhilosophy, resolveHRProfile, type PhaseResult } from '../lib/coachContext'
+import { buildCoachContext, calculateHRZoneBounds, calculateSeasonPhase, weeksUntilEventForPhase, determineTrainingPhilosophy, resolveHRProfile, type PhaseResult } from '../lib/coachContext'
 import {
   applyCyclingBlock, applyCyclingPower, blockSessionNeeds, buildCyclingBlockRules, buildCyclingPlanRules, buildCyclingWeekStructureRules,
   checkCyclingWeekStructure, checkIndoorCap, cyclingBlockWeek, INDOOR_MAX_MIN, isCyclingDay, fitBlockToBudget, fitBlockToRideDays, formatDayTarget, formatMainSetItem, loadedWeeksFromRides, rampedRideHours,
@@ -667,12 +667,11 @@ export default function WeeklyPlan() {
       .then(({ data }) => {
         const primaryGoal = data?.[0] ?? null
         if (!primaryGoal) { setPhase(null); return }
-        const weeksUntilEvent = Math.round(
-          (new Date(primaryGoal.event_date).getTime() - Date.now()) / (7 * 24 * 60 * 60 * 1000),
-        )
+        // Rad: Phase der angezeigten Woche (wie der Blockplan), sonst ab heute
+        const weeksUntilEvent = weeksUntilEventForPhase(primaryGoal.event_date, primaryGoal.sport_type, monday)
         setPhase(calculateSeasonPhase(weeksUntilEvent, athlete.season_phase_override ?? null, primaryGoal.sport_type))
       })
-  }, [athlete])
+  }, [athlete, monday])
 
   // load plan + week activities whenever week changes (with Strava mini-sync)
   useEffect(() => {
@@ -932,9 +931,7 @@ export default function WeeklyPlan() {
       let periodizationPhase = ''
       if (primaryGoal && primaryGoalSportKey) {
         // Rad: ab dem Montag der Planwoche gezählt (gleiche Zählung wie der Blockplan unten)
-        const weeksUntilPrimaryGoal = primaryGoalSportKey === 'cycling'
-          ? weeksUntilEventFrom(primaryGoal.event_date, monday)
-          : Math.round((new Date(primaryGoal.event_date).getTime() - Date.now()) / (7 * 24 * 60 * 60 * 1000))
+        const weeksUntilPrimaryGoal = weeksUntilEventForPhase(primaryGoal.event_date, primaryGoal.sport_type, monday)
         const sportPhase = calculateSeasonPhase(weeksUntilPrimaryGoal, athlete.season_phase_override ?? null, primaryGoal.sport_type)
         periodizationPhaseLabel = sportPhase.label
         periodizationPhase = sportPhase.phase

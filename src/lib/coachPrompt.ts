@@ -1,5 +1,5 @@
 import { supabase, type Activity, type SportConfig, type EquipmentConfig, type AestheticGoals } from './supabase'
-import { calculateSeasonPhase, calculateHRZones, calculateZ2HRRange, calculatePaceReference, calculateDynamicZ2Pace, estimateBest5kFromActivities, resolveHRProfile } from './coachContext'
+import { calculateSeasonPhase, weeksUntilEventForPhase, calculateHRZones, calculateZ2HRRange, calculatePaceReference, calculateDynamicZ2Pace, estimateBest5kFromActivities, resolveHRProfile } from './coachContext'
 import { toDateStr } from './dateUtils'
 // determineTrainingPhilosophy: siehe coachContext.ts — hier nicht importiert, da die
 // Philosophie-Regel sportspezifisch nur im Wochenplan-Prompt (WeeklyPlan.tsx) injiziert
@@ -193,10 +193,7 @@ export async function buildCoachSystemPrompt(
 
   const primaryGoal = goalRows?.[0] ?? null
   const weeksUntilEvent = primaryGoal
-    ? Math.round(
-        (new Date(primaryGoal.event_date).getTime() - Date.now()) /
-        (7 * 24 * 60 * 60 * 1000),
-      )
+    ? weeksUntilEventForPhase(primaryGoal.event_date, primaryGoal.sport_type)
     : 99
 
   const phase    = calculateSeasonPhase(weeksUntilEvent, athlete?.season_phase_override ?? null, primaryGoal?.sport_type)

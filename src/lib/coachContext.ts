@@ -1,7 +1,7 @@
 import { supabase, type Activity, type Athlete, type FixedRestDay, type SportConfig, type EquipmentConfig, type AestheticGoals } from './supabase'
 import { activeFixedRestDay, fixedRestDayRule } from './weeklyPlan'
 import { getISOMonday, toDateStr, toLocalDateStr, toLocalWeekdayDateStr, toLocalWeekdayDateTimeStr, relativeDayLabel } from './dateUtils'
-import { cyclingPhaseFor } from './cyclingPower'
+import { cyclingPhaseFor, weeksUntilEventFrom } from './cyclingPower'
 import { fetchRelevantIllness, illnessPromptLine } from './illness'
 import { buildOuraContextSection } from './oura'
 
@@ -127,6 +127,22 @@ const PHASE_LABELS_CYCLING: Record<string, Omit<PhaseResult, 'progressPct'>> = {
     label: 'Phase 4 — Taper',
     description: 'Volumen reduzieren, Frische aufbauen, Intensität beibehalten',
   },
+}
+
+/** Wochen bis zum Event als Eingabe für calculateSeasonPhase() — einzige Stelle, an der
+ *  diese Zählung festgelegt ist. Rad: ganze Wochen vom Montag der Woche (Default: aktuelle
+ *  Woche) bis zur Eventwoche, identisch mit dem Rad-Blockplan in generatePlan() — sonst
+ *  nannten Coach/Badge in der Übergangswoche eine andere Phase als der Plan (realer Fall:
+ *  Plan "Aufbau" mit Schwelle/VO2max, Coach-Analyse am Mo/Di derselben Woche noch
+ *  "Grundlage", weil gerundet ab jetzt gezählt). Andere Sportarten: unverändert gerundet
+ *  ab jetzt (monday wird ignoriert). */
+export function weeksUntilEventForPhase(
+  eventDate: string,
+  sportType: string | null | undefined,
+  monday: Date = getISOMonday(new Date()),
+): number {
+  if (sportType === 'Radfahren') return weeksUntilEventFrom(eventDate, monday)
+  return Math.round((new Date(eventDate).getTime() - Date.now()) / (7 * 24 * 60 * 60 * 1000))
 }
 
 /** Bestimmt die aktuelle Saison-Phase aus Wochen bis A-Event oder manuellem Override.

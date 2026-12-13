@@ -30,7 +30,7 @@ import {
   type EquipmentConfig,
   type AestheticGoals,
 } from '../lib/supabase'
-import { calculateSeasonPhase, estimateBest5kFromActivities } from '../lib/coachContext'
+import { calculateSeasonPhase, weeksUntilEventForPhase, estimateBest5kFromActivities } from '../lib/coachContext'
 import { deauthorizeStrava } from '../lib/strava'
 import { toDateStr } from '../lib/dateUtils'
 import { AppHeader } from '../components/AppHeader'
@@ -693,7 +693,7 @@ export default function Profile() {
 
   const phaseSubtitle = (() => {
     const weeksUntilEvent = primaryEventDate
-      ? Math.round((new Date(primaryEventDate).getTime() - Date.now()) / (7 * 24 * 60 * 60 * 1000))
+      ? weeksUntilEventForPhase(primaryEventDate, primaryEventSport)
       : 99
     const autoPhase = calculateSeasonPhase(weeksUntilEvent, null, primaryEventSport)
     if (seasonPhaseOverride) {
@@ -1111,7 +1111,7 @@ export default function Profile() {
         >
           {(() => {
             const weeksUntilEvent = primaryEventDate
-              ? Math.round((new Date(primaryEventDate).getTime() - Date.now()) / (7 * 24 * 60 * 60 * 1000))
+              ? weeksUntilEventForPhase(primaryEventDate, primaryEventSport)
               : 99
             const autoPhase = calculateSeasonPhase(weeksUntilEvent, null, primaryEventSport)
             const autoLabel = primaryEventDate
