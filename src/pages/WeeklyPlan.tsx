@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { supabase, type Athlete, type WeeklyPlan, type Activity, type SportConfig } from '../lib/supabase'
+import { buildWeekReviewComparison } from '../lib/weekReview'
 import { buildCoachContext, calculateHRZoneBounds, calculateSeasonPhase, weeksUntilEventForPhase, determineTrainingPhilosophy, resolveHRProfile, type PhaseResult } from '../lib/coachContext'
 import {
   applyCyclingBlock, applyCyclingPower, blockSessionNeeds, buildCyclingBlockRules, buildCyclingPlanRules, buildCyclingWeekStructureRules,
@@ -1186,32 +1187,28 @@ Antworte AUSSCHLIESSLICH mit einem JSON-Objekt — kein Text davor oder danach, 
         buildCoachSystemPrompt(athlete.id),
       ])
 
-      const actsText = weekActivities.length > 0
-        ? weekActivities.map(a =>
-            `- ${new Date(a.date).toLocaleDateString('de-DE')}: ${a.name} (${a.type}` +
-            (a.duration_s ? `, ${formatDurationHuman(a.duration_s)}` : '') +
-            (a.distance_m && a.distance_m > 0 ? `, ${(a.distance_m / 1000).toFixed(1)} km` : '') +
-            (a.avg_hr ? `, Ø ${Math.round(a.avg_hr)} bpm` : '') +
-            (a.np_watts ? `, NP ${Math.round(a.np_watts)} W` : '') + ')'
-          ).join('\n')
-        : 'Keine Aktivitäten aufgezeichnet.'
-
       const currentPlanJson = plan?.plan_json as PlanJson | null
+      const comparison = buildWeekReviewComparison(currentPlanJson, weekActivities, monday)
 
       const prompt = `${context}
 
 ---
 
 Erstelle ein Wochenreview für die Woche ${formatWeekRange(monday)}.
-
-Tatsächlich absolvierte Aktivitäten diese Woche:
-${actsText}
-${currentPlanJson ? `\nGeplant war: ${currentPlanJson.summary}` : ''}
+${currentPlanJson ? `\nPlan-Zusammenfassung: ${currentPlanJson.summary}\n` : ''}
+${comparison}
 
 Feedback des Athleten:
 ${reviewFeedback.trim() || 'Kein Feedback angegeben.'}
 
 Erstelle eine direkte Wochenbewertung (3-4 Sätze): Belastungssteuerung, Ausführung vs. Plan, was gut lief, was nicht.
+
+REGELN FÜR DAS REVIEW:
+- Anzahl geplanter/erfüllter/ausgelassener/zusätzlicher Einheiten exakt aus KENNZAHLEN und SOLL/IST übernehmen — nie selbst zählen. Zusätzliche ungeplante Einheiten benennen.
+- Intervall-Zielbereiche gelten nur für die Intervalle: mit den "Intervall-Runden" vergleichen, nie NP oder Ø-Watt der Gesamtfahrt (die enthält Ein-/Ausfahren und Pausen). Fehlen Intervall-Runden, die Intervall-Ausführung nicht in Watt bewerten.
+- Indoor-Fahrten: Distanz und Geschwindigkeit sind Simulationswerte der Trainings-App — nie bewerten und nicht daraus auf Kadenz oder Widerstand schließen.
+- Vergleiche mit früheren Wochen nur mit einer konkreten, im Kontext stehenden Aktivität (Datum nennen). Ausgefallene oder nur geplante Einheiten sind kein Vergleichswert. Ohne passende Daten: kein Vergleich.
+- Nichts behaupten, was weder in SOLL/IST noch im Kontext steht.
 
 Zusätzlich: Gibt es ein aktives körperliches Problem (Schmerzen, Verletzung, Beschwerden — aus den Aktivitäten ODER dem Feedback des Athleten), das bei der Planung der KOMMENDEN Woche zwingend berücksichtigt werden muss? Falls ja, fasse es in einem kurzen, konkreten Satz zusammen. Falls nein, setze null.
 
